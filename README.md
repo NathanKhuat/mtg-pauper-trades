@@ -1,0 +1,1 @@
+# mtg-pauper-trades
