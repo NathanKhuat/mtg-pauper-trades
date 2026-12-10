@@ -2,16 +2,19 @@
 /*
  * Pauper Trades — static trading board.
  *
- * No backend: shared listings live as GitHub Issues in this repo, labeled
- * "listing". The board reads them with the public, unauthenticated GitHub API.
- * Posting a listing opens a pre-filled "new issue" page on GitHub, so the
- * user submits the issue from GitHub itself. The visitor's own in-progress
- * binder is stored only in localStorage.
+ * No backend: shared listings live as GitHub Issues in this repo. The board
+ * reads every open issue with the public, unauthenticated GitHub API and
+ * renders the ones containing a valid listing (a ```json block). No label is
+ * required for a listing to appear; submitting still tags the issue `listing`
+ * for organization when that label exists. Posting a listing opens a
+ * pre-filled "new issue" page on GitHub, so the user submits the issue from
+ * GitHub itself. The visitor's own in-progress binder is stored only in
+ * localStorage.
  */
 
 var REPO = 'NathanKhuat/mtg-pauper-trades';
 var ISSUES_API = 'https://api.github.com/repos/' + REPO +
-  '/issues?labels=listing&state=open&per_page=100';
+  '/issues?state=open&per_page=100';
 var NEW_ISSUE_BASE = 'https://github.com/' + REPO + '/issues/new';
 var LS_KEY = 'pauper-trades-binder-v1';
 
