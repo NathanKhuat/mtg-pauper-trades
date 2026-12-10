@@ -18,6 +18,14 @@
  * Scryfall picker, so a listing can only contain cards Scryfall recognizes
  * as Pauper-legal. The board also surfaces potential trades: cards you have
  * that someone else wants, and cards you want that someone else has.
+ *
+ * The binder lives only in this browser, so a post from a fresh browser
+ * would silently drop cards posted from another one (the board shows only
+ * the newest listing). To make posting cumulative, every posted listing of
+ * yours is merged back into the binder once, when the board loads: your
+ * binder ends up holding everything you have ever posted, and posting from
+ * it keeps all of it. A listing is merged once, so removing a card locally
+ * and posting the removal does not bring it back.
  */
 
 var REPO = 'NathanKhuat/mtg-pauper-trades';
@@ -98,6 +106,25 @@ function loadBinder() {
 
 function saveBinder() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(binder)); } catch (e) { /* ignore */ }
+}
+
+var LS_MERGED_KEY = 'pauper-trades-merged-v1';
+
+// Created timestamps of posted listings already merged into the binder.
+// A listing is merged once, so removing a card locally and posting the
+// removal does not bring it back on the next load.
+function loadMergedKeys() {
+  try {
+    var raw = localStorage.getItem(LS_MERGED_KEY);
+    var keys = raw ? JSON.parse(raw) : [];
+    return Array.isArray(keys) ? keys : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveMergedKeys(keys) {
+  try { localStorage.setItem(LS_MERGED_KEY, JSON.stringify(keys)); } catch (e) { /* ignore */ }
 }
 
 var binder = loadBinder();
@@ -450,6 +477,7 @@ function copyListingJSON() {
 /* ---------- community board: read listings ---------- */
 
 var boardListings = [];  // parsed listings: {trader, updated, haves, wants, createdAt}
+var allListings = [];  // every parsed listing, before per-trader dedup
 var viewMode = 'list';
 
 // Parse a listing out of a listing body. The JSON lives in a ```json code
@@ -483,6 +511,7 @@ async function loadBoard() {
       var listing = parseListingFromIssue(issue);
       if (listing) all.push(listing);
     });
+    allListings = all;
     // One listing per trader: keep only the newest, so posting a new
     // listing supersedes the old one.
     var byTrader = {};
@@ -504,6 +533,7 @@ async function loadBoard() {
       status.textContent = boardListings.length + ' trader' +
         (boardListings.length === 1 ? '' : 's') + ' on the board.';
     }
+    noteMergedCards(mergeMyListingsIntoBinder());
   } catch (e) {
     boardListings = [];
     renderBoard();
@@ -511,6 +541,85 @@ async function loadBoard() {
       'Wait a bit and press Refresh.';
     status.classList.add('error');
   }
+}
+
+/* ---------- merge posted listings back into the binder ---------- */
+
+// Merge posted listings into the local binder, once per listing. The binder
+// lives only in this browser, so without this a post from a fresh browser
+// would silently drop cards posted from another one: the board shows only
+// the newest listing per trader, so a partial post replaces the whole
+// listing. Union-merging every posted listing back into the binder makes
+// posting cumulative. Removals still work: a listing is merged once, so
+// after you remove a card and post the removal, the old listing is not
+// merged again and the card stays out. Returns the number of cards added.
+function mergeListingsIntoBinder(listings) {
+  var merged = loadMergedKeys();
+  var added = 0;
+  var changed = false;
+  listings.forEach(function (l) {
+    var key = l.createdAt || ('updated:' + (l.updated || ''));
+    if (merged.indexOf(key) !== -1) return;
+    l.haves.forEach(function (h) {
+      var exists = binder.haves.some(function (b) {
+        if (b.scryfall_id && h.scryfall_id) {
+          return b.scryfall_id === h.scryfall_id && !!b.foil === !!h.foil;
+        }
+        return normName(b.name) === normName(h.name);
+      });
+      if (!exists) {
+        binder.haves.push({
+          name: h.name,
+          set: h.set || '',
+          set_name: h.set_name || '',
+          collector_number: h.collector_number || '',
+          foil: !!h.foil,
+          quantity: h.quantity || 1,
+          scryfall_id: h.scryfall_id || '',
+          image: entryImage(h, 'small')
+        });
+        added++;
+      }
+    });
+    l.wants.forEach(function (w) {
+      var exists = binder.wants.some(function (b) {
+        return normName(b.name) === normName(w.name);
+      });
+      if (!exists) {
+        binder.wants.push({
+          name: w.name,
+          quantity: w.quantity || 1,
+          scryfall_id: w.scryfall_id || '',
+          image: entryImage(w, 'small')
+        });
+        added++;
+      }
+    });
+    merged.push(key);
+    changed = true;
+  });
+  if (changed) {
+    saveMergedKeys(merged);
+    saveBinder();
+    renderBinder();
+  }
+  return added;
+}
+
+function mergeMyListingsIntoBinder() {
+  var me = normName(myTraderName());
+  if (!me) return 0;
+  var mine = allListings.filter(function (l) {
+    return normName(l.trader) === me;
+  });
+  return mergeListingsIntoBinder(mine);
+}
+
+function noteMergedCards(added) {
+  if (!added) return;
+  $('submit-status').textContent = 'Loaded ' + added + ' card' +
+    (added === 1 ? '' : 's') +
+    ' from your posted listing into your binder — post again to update the board.';
 }
 
 /* ---------- board sections: you, others, potential trades ---------- */
@@ -595,11 +704,15 @@ function potentialTradesHTML() {
   var me = myListing();
   var source = null;
   var sourceNote = '';
-  if (me) {
-    source = { haves: me.haves, wants: me.wants };
-  } else if (binder.haves.length || binder.wants.length) {
+  // The binder is the working copy of what you have and want: it includes
+  // cards merged back from your posted listings, so it is the fullest
+  // picture. Only fall back to the posted listing when the binder here is
+  // empty.
+  if (binder.haves.length || binder.wants.length) {
     source = { haves: binder.haves, wants: binder.wants };
-    sourceNote = '<p class="hint">Based on your binder in this browser — post it to the board to match against everyone.</p>';
+  } else if (me) {
+    source = { haves: me.haves, wants: me.wants };
+    sourceNote = '<p class="hint">Based on your posted listing — your binder in this browser is empty.</p>';
   } else {
     return '<p class="empty-note">Add your name and some cards to your binder above to see trades that match what you have and want.</p>';
   }
@@ -720,6 +833,7 @@ $('add-card-btn').addEventListener('click', addToBinder);
 $('trader-name').addEventListener('input', function () {
   binder.trader = $('trader-name').value;
   saveBinder();
+  noteMergedCards(mergeMyListingsIntoBinder());
   renderBoard();
 });
 $('binder-haves').addEventListener('click', onBinderClick);
