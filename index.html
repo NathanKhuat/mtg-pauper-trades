@@ -16,7 +16,7 @@
   <!-- ============ MY BINDER ============ -->
   <section id="binder-section" class="panel">
     <h2>My Binder</h2>
-    <p class="hint">Your binder lives only in this browser (localStorage). Nothing is uploaded until you submit it to the board below.</p>
+    <p class="hint">Your binder lives only in this browser. Nothing is shared until you post it to the board below.</p>
 
     <label class="field-label" for="trader-name">Your name</label>
     <input id="trader-name" type="text" placeholder="Your Discord name (shown on your listing)" autocomplete="off">
@@ -68,10 +68,10 @@
   <!-- ============ SUBMIT ============ -->
   <section id="submit-section" class="panel">
     <h2>Share your binder</h2>
-    <p>Clicking submit opens a pre-filled GitHub issue — submit it and your listing appears on the board. To update your listing later, submit a new issue and close the old one.</p>
+    <p>Posting opens a form where you confirm your listing — then it appears on the board below. To update your listing later, just post a new one; only your newest listing is shown.</p>
     <p class="hint">You need a free GitHub account to post a listing. Browsing the board needs no account.</p>
     <div class="button-row">
-      <button id="submit-binder-btn" type="button" class="primary">Submit my binder to the board</button>
+      <button id="submit-binder-btn" type="button" class="primary">Post my binder to the board</button>
       <button id="copy-json-btn" type="button">Copy listing JSON</button>
     </div>
     <div id="submit-status" class="status"></div>
@@ -80,13 +80,10 @@
   <!-- ============ COMMUNITY BOARD ============ -->
   <section id="board-section" class="panel">
     <h2>Community Board</h2>
-    <p class="hint">Listings are read from public GitHub Issues in this repo. Unauthenticated GitHub API requests are limited to 60 per hour, so if the board fails to load, wait a bit and try Refresh.</p>
+    <p class="hint">If the board fails to load, wait a bit and try Refresh.</p>
 
     <div class="board-controls">
       <input id="find-card" type="text" placeholder="Find a card… e.g. Lightning Bolt" autocomplete="off" spellcheck="false">
-      <select id="trader-filter">
-        <option value="">All traders</option>
-      </select>
       <div class="view-toggle" role="group" aria-label="Board view">
         <button id="view-list-btn" type="button" class="active">List view</button>
         <button id="view-grid-btn" type="button">Image view</button>
@@ -100,7 +97,7 @@
 </main>
 
 <footer class="site-footer">
-  <p>Card data and images: <a href="https://scryfall.com/" target="_blank" rel="noopener">Scryfall</a>. Listings are stored as public GitHub Issues in <a href="https://github.com/NathanKhuat/mtg-pauper-trades" target="_blank" rel="noopener">NathanKhuat/mtg-pauper-trades</a>. Pauper-legal cards only.</p>
+  <p>Card data and images: <a href="https://scryfall.com/" target="_blank" rel="noopener">Scryfall</a>. Pauper-legal cards only.</p>
 </footer>
 
 <script src="app.js"></script>

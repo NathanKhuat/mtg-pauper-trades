@@ -10,6 +10,14 @@
  * pre-filled "new issue" page on GitHub, so the user submits the issue from
  * GitHub itself. The visitor's own in-progress binder is stored only in
  * localStorage.
+ *
+ * The board never shows the word "issue" or any issue links: it is organized
+ * as what you have, what you want, what others are looking for, and what
+ * others have. Only the newest listing per trader is shown, so posting a new
+ * listing supersedes the old one. Cards can only be added through the
+ * Scryfall picker, so a listing can only contain cards Scryfall recognizes
+ * as Pauper-legal. The board also surfaces potential trades: cards you have
+ * that someone else wants, and cards you want that someone else has.
  */
 
 var REPO = 'NathanKhuat/mtg-pauper-trades';
@@ -64,6 +72,10 @@ function debounce(fn, ms) {
 }
 
 function todayISO() { return new Date().toISOString().slice(0, 10); }
+
+// Card-name matching key: case-insensitive, trimmed. Names (not printings)
+// decide whether two entries are the same card.
+function normName(n) { return String(n == null ? '' : n).trim().toLowerCase(); }
 
 /* ---------- binder state (localStorage) ---------- */
 
@@ -199,7 +211,8 @@ function updatePrintingSelection() {
 }
 
 // "Want" entries need only a name and quantity, so hide the printing and
-// finish pickers when the user is adding a want.
+// finish pickers when the user is adding a want. The card itself still has
+// to come from the Scryfall suggestions (see addToBinder).
 function updateFormVisibility() {
   var isWant = $('entry-type').value === 'want';
   $('printing-row').style.display = isWant ? 'none' : '';
@@ -209,12 +222,16 @@ function updateFormVisibility() {
 function addToBinder() {
   var status = $('add-status');
   status.classList.remove('error');
-  var name = selectedCardName || $('card-name').value.trim();
-  if (!name) {
-    status.textContent = 'Pick a card first — start typing its name above.';
+  // A card only counts if it came from the Scryfall suggestions: picking a
+  // suggestion loads its printings and confirms it is Pauper-legal.
+  // Free-typed text is never accepted, for haves or wants — that is how
+  // non-cards (like a person's name) used to end up in listings.
+  if (!selectedPrinting) {
+    status.textContent = 'Pick a card from the suggestions above — only cards Scryfall recognizes as Pauper-legal can be listed.';
     status.classList.add('error');
     return;
   }
+  var name = selectedPrinting.name;
   var qty = parseInt($('qty-input').value, 10);
   if (isNaN(qty) || qty < 1) qty = 1;
   if (qty > 8) qty = 8;
@@ -222,22 +239,22 @@ function addToBinder() {
   if ($('entry-type').value === 'want') {
     // Merge with an existing want for the same card (case-insensitive).
     var existing = binder.wants.filter(function (w) {
-      return w.name.toLowerCase() === name.toLowerCase();
+      return normName(w.name) === normName(name);
     })[0];
     if (existing) {
       existing.quantity = Math.min(8, existing.quantity + qty);
+      if (!existing.scryfall_id) existing.scryfall_id = selectedPrinting.id;
+      if (!existing.image) existing.image = getImage(selectedPrinting, 'small');
     } else {
-      var img = selectedPrinting ? getImage(selectedPrinting, 'small') : '';
-      var scryId = selectedPrinting ? selectedPrinting.id : '';
-      binder.wants.push({ name: name, quantity: qty, scryfall_id: scryId, image: img });
+      binder.wants.push({
+        name: name,
+        quantity: qty,
+        scryfall_id: selectedPrinting.id,
+        image: getImage(selectedPrinting, 'small')
+      });
     }
     status.textContent = 'Added "' + name + '" to your wants.';
   } else {
-    if (!selectedPrinting) {
-      status.textContent = 'Pick a printing for this card first.';
-      status.classList.add('error');
-      return;
-    }
     var finish = $('finish-select').value || 'nonfoil';
     var isFoil = finish === 'foil';
     // Merge with an identical have (same printing + finish).
@@ -332,7 +349,7 @@ function onBinderClick(e) {
   renderBinder();
 }
 
-/* ---------- submit: build the issue ---------- */
+/* ---------- submit: build the listing ---------- */
 
 function buildListing() {
   return {
@@ -349,13 +366,13 @@ function buildListing() {
       };
     }),
     wants: binder.wants.map(function (w) {
-      return { name: w.name, quantity: w.quantity };
+      return { name: w.name, quantity: w.quantity, scryfall_id: w.scryfall_id || '' };
     })
   };
 }
 
 // Human-readable summary + the machine-readable JSON block. The board
-// parses the ```json block out of the issue body.
+// parses the ```json block out of the listing body.
 function buildIssueBody(listing) {
   var lines = [];
   lines.push('Trade listing for ' + listing.trader + ' (updated ' + listing.updated + ').');
@@ -398,7 +415,7 @@ function submitBinder() {
     body: buildIssueBody(listing)
   });
   window.open(NEW_ISSUE_BASE + '?' + params.toString(), '_blank');
-  status.textContent = 'Opened a pre-filled issue on GitHub — submit it there and your listing will appear on the board.';
+  status.textContent = 'Opened a posting form — confirm it there and your listing will appear on the board.';
 }
 
 function copyListingJSON() {
@@ -430,13 +447,13 @@ function copyListingJSON() {
   }
 }
 
-/* ---------- community board: read listings from GitHub Issues ---------- */
+/* ---------- community board: read listings ---------- */
 
-var boardListings = [];  // parsed listings: {trader, updated, haves, wants, issueUrl}
+var boardListings = [];  // parsed listings: {trader, updated, haves, wants, createdAt}
 var viewMode = 'list';
 
-// Parse a listing out of an issue body. The JSON lives in a ```json code
-// block; anything else in the body is ignored. Returns null if the issue
+// Parse a listing out of a listing body. The JSON lives in a ```json code
+// block; anything else in the body is ignored. Returns null if the body
 // does not contain a valid listing.
 function parseListingFromIssue(issue) {
   var body = issue.body || '';
@@ -447,7 +464,7 @@ function parseListingFromIssue(issue) {
   if (!data || typeof data.trader !== 'string' || !data.trader.trim()) return null;
   if (!Array.isArray(data.haves)) data.haves = [];
   if (!Array.isArray(data.wants)) data.wants = [];
-  data.issueUrl = issue.html_url || '';
+  data.createdAt = issue.created_at || '';
   return data;
 }
 
@@ -461,44 +478,60 @@ async function loadBoard() {
     var res = await fetch(ISSUES_API);
     if (!res.ok) throw new Error('GitHub API returned ' + res.status);
     var issues = await res.json();
-    boardListings = [];
-    var skipped = 0;
+    var all = [];
     issues.forEach(function (issue) {
       var listing = parseListingFromIssue(issue);
-      if (listing) boardListings.push(listing);
-      else skipped++;
+      if (listing) all.push(listing);
     });
-    populateTraderFilter();
+    // One listing per trader: keep only the newest, so posting a new
+    // listing supersedes the old one.
+    var byTrader = {};
+    all.forEach(function (l) {
+      var key = normName(l.trader);
+      var prev = byTrader[key];
+      var stamp = l.createdAt || l.updated || '';
+      var prevStamp = prev ? (prev.createdAt || prev.updated || '') : '';
+      if (!prev || stamp > prevStamp) byTrader[key] = l;
+    });
+    boardListings = Object.keys(byTrader).map(function (k) { return byTrader[k]; });
+    boardListings.sort(function (a, b) {
+      return (b.createdAt || b.updated || '').localeCompare(a.createdAt || a.updated || '');
+    });
     renderBoard();
     if (!boardListings.length) {
       status.textContent = 'No listings yet — be the first to share your binder above!';
     } else {
       status.textContent = boardListings.length + ' trader' +
-        (boardListings.length === 1 ? '' : 's') + ' on the board' +
-        (skipped ? ' (' + skipped + ' issue' + (skipped === 1 ? '' : 's') + ' skipped: no valid listing found)' : '') +
-        '. Last updated ' + todayISO() + '.';
+        (boardListings.length === 1 ? '' : 's') + ' on the board.';
     }
   } catch (e) {
     boardListings = [];
     renderBoard();
-    status.textContent = 'Could not load listings from GitHub right now. ' +
-      'The board reads public issues, and unauthenticated requests are limited to 60 per hour — ' +
-      'wait a bit and press Refresh, or check the issues directly on GitHub.';
+    status.textContent = 'Could not load listings right now. ' +
+      'Wait a bit and press Refresh.';
     status.classList.add('error');
   }
 }
 
-function populateTraderFilter() {
-  var sel = $('trader-filter');
-  var current = sel.value;
-  var names = boardListings.map(function (l) { return l.trader; })
-    .filter(function (v, i, a) { return a.indexOf(v) === i; })
-    .sort();
-  sel.innerHTML = '<option value="">All traders</option>' +
-    names.map(function (n) {
-      return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
-    }).join('');
-  sel.value = names.indexOf(current) !== -1 ? current : '';
+/* ---------- board sections: you, others, potential trades ---------- */
+
+// "You" is whoever typed their name in the binder above. The board matches
+// that name (case-insensitive) against posted listings.
+function myTraderName() { return binder.trader.trim(); }
+
+function myListing() {
+  var me = normName(myTraderName());
+  if (!me) return null;
+  return boardListings.filter(function (l) {
+    return normName(l.trader) === me;
+  })[0] || null;
+}
+
+function otherListings() {
+  var me = normName(myTraderName());
+  return boardListings.filter(function (l) {
+    return normName(l.trader) !== me;
+  });
 }
 
 function haveItemHTML(h) {
@@ -513,49 +546,138 @@ function haveItemHTML(h) {
     '<span class="qty">×' + h.quantity + '</span></div>';
 }
 
-function traderCardHTML(l) {
-  var haves = l.haves.length
-    ? '<div class="haves-list">' + l.haves.map(haveItemHTML).join('') + '</div>'
+function havesListHTML(haves) {
+  return haves.length
+    ? '<div class="haves-list">' + haves.map(haveItemHTML).join('') + '</div>'
     : '<p class="empty-note">No haves listed.</p>';
-  var wants = l.wants.length
-    ? '<div class="want-chips">' + l.wants.map(function (w) {
+}
+
+function wantChipsHTML(wants) {
+  return wants.length
+    ? '<div class="want-chips">' + wants.map(function (w) {
         return '<span class="want-chip">' + esc(w.name) + ' ×' + w.quantity + '</span>';
       }).join('') + '</div>'
     : '<p class="empty-note">No wants listed.</p>';
-  return '<div class="trader-card"><h3>' + esc(l.trader) +
-    (l.issueUrl ? ' <a href="' + esc(l.issueUrl) + '" target="_blank" rel="noopener">↗ issue</a>' : '') + '</h3>' +
+}
+
+function traderCardHTML(l, inner) {
+  return '<div class="trader-card"><h3>' + esc(l.trader) + '</h3>' +
     '<div class="trader-meta">Updated ' + esc(l.updated || 'unknown') + '</div>' +
-    '<h4>Haves</h4>' + haves +
-    '<h4>Wants</h4>' + wants + '</div>';
+    inner + '</div>';
+}
+
+// What you have: your posted listing if there is one, otherwise your
+// in-progress binder in this browser (marked as not posted yet).
+function myHavesHTML() {
+  var me = myListing();
+  if (me) return havesListHTML(me.haves);
+  if (binder.haves.length) {
+    return '<p class="hint">In this browser only — post your binder above to share it.</p>' +
+      havesListHTML(binder.haves);
+  }
+  return '<p class="empty-note">Nothing yet — add cards to your binder above.</p>';
+}
+
+function myWantsHTML() {
+  var me = myListing();
+  if (me) return wantChipsHTML(me.wants);
+  if (binder.wants.length) {
+    return '<p class="hint">In this browser only — post your binder above to share them.</p>' +
+      wantChipsHTML(binder.wants);
+  }
+  return '<p class="empty-note">Nothing yet — add cards to your binder above.</p>';
+}
+
+// Potential trades: cards you have that someone else wants, and cards you
+// want that someone else has. Matched on card name. Uses your posted
+// listing when there is one, otherwise your binder in this browser.
+function potentialTradesHTML() {
+  var me = myListing();
+  var source = null;
+  var sourceNote = '';
+  if (me) {
+    source = { haves: me.haves, wants: me.wants };
+  } else if (binder.haves.length || binder.wants.length) {
+    source = { haves: binder.haves, wants: binder.wants };
+    sourceNote = '<p class="hint">Based on your binder in this browser — post it to the board to match against everyone.</p>';
+  } else {
+    return '<p class="empty-note">Add your name and some cards to your binder above to see trades that match what you have and want.</p>';
+  }
+
+  var myHavesByName = {};
+  source.haves.forEach(function (h) { myHavesByName[normName(h.name)] = h; });
+  var myWantsByName = {};
+  source.wants.forEach(function (w) { myWantsByName[normName(w.name)] = w; });
+
+  var rows = [];
+  otherListings().forEach(function (l) {
+    l.wants.forEach(function (w) {
+      var mine = myHavesByName[normName(w.name)];
+      if (mine) {
+        rows.push({ dir: 'have', card: mine, myQty: mine.quantity, theirQty: w.quantity, trader: l.trader });
+      }
+    });
+    l.haves.forEach(function (h) {
+      var want = myWantsByName[normName(h.name)];
+      if (want) {
+        rows.push({ dir: 'want', card: h, myQty: want.quantity, theirQty: h.quantity, trader: l.trader });
+      }
+    });
+  });
+
+  if (!rows.length) {
+    return sourceNote + '<p class="empty-note">No matches yet — when someone wants a card you have, or has a card you want, it will show up here.</p>';
+  }
+  return sourceNote + '<div class="match-list">' + rows.map(function (r) {
+    var cardLabel = esc(r.card.name) +
+      (r.card.set ? ' [' + esc(r.card.set) + (r.card.collector_number ? ' #' + esc(r.card.collector_number) : '') + ']' : '') +
+      (r.card.foil ? ' <span class="foil-badge">FOIL</span>' : '');
+    if (r.dir === 'have') {
+      return '<div class="match-row"><span class="match-side">You have <strong>×' + r.myQty + '</strong> ' + cardLabel + '</span>' +
+        '<span class="match-arrow">→</span>' +
+        '<span class="match-side"><span class="match-trader">' + esc(r.trader) + '</span> wants <strong>×' + r.theirQty + '</strong></span></div>';
+    }
+    return '<div class="match-row"><span class="match-side">You want <strong>×' + r.myQty + '</strong> ' + esc(r.card.name) + '</span>' +
+      '<span class="match-arrow">→</span>' +
+      '<span class="match-side"><span class="match-trader">' + esc(r.trader) + '</span> has <strong>×' + r.theirQty + '</strong> ' + cardLabel + '</span></div>';
+  }).join('') + '</div>';
+}
+
+function othersWantsHTML() {
+  var others = otherListings().filter(function (l) { return l.wants.length; });
+  if (!others.length) return '<p class="empty-note">Nobody else is looking for anything right now.</p>';
+  return others.map(function (l) {
+    return traderCardHTML(l, '<h4>Looking for</h4>' + wantChipsHTML(l.wants));
+  }).join('');
+}
+
+function othersHavesHTML() {
+  var others = otherListings().filter(function (l) { return l.haves.length; });
+  if (!others.length) return '<p class="empty-note">Nobody else has anything listed right now.</p>';
+  return others.map(function (l) {
+    return traderCardHTML(l, '<h4>Has</h4>' + havesListHTML(l.haves));
+  }).join('');
 }
 
 function renderBoard() {
   var board = $('board');
   var query = $('find-card').value.trim().toLowerCase();
-  var traderFilter = $('trader-filter').value;
-
-  var listings = boardListings.filter(function (l) {
-    return !traderFilter || l.trader === traderFilter;
-  });
 
   if (query) {
     // Card search: show every trader who has (or wants) the card.
     var rows = [];
-    listings.forEach(function (l) {
+    boardListings.forEach(function (l) {
       var has = l.haves.filter(function (h) {
-        return h.name.toLowerCase().indexOf(query) !== -1;
+        return normName(h.name).indexOf(query) !== -1;
       });
       var wants = l.wants.filter(function (w) {
-        return w.name.toLowerCase().indexOf(query) !== -1;
+        return normName(w.name).indexOf(query) !== -1;
       });
       if (has.length || wants.length) {
         rows.push('<div class="trader-card search-result"><h3>' + esc(l.trader) + '</h3>' +
           (has.length ? '<h4>Has</h4><div class="haves-list">' +
             has.map(haveItemHTML).join('') + '</div>' : '') +
-          (wants.length ? '<h4>Wants</h4><div class="want-chips">' +
-            wants.map(function (w) {
-              return '<span class="want-chip">' + esc(w.name) + ' ×' + w.quantity + '</span>';
-            }).join('') + '</div>' : '') + '</div>');
+          (wants.length ? '<h4>Wants</h4>' + wantChipsHTML(wants) : '') + '</div>');
       }
     });
     board.innerHTML = rows.length
@@ -564,9 +686,12 @@ function renderBoard() {
     return;
   }
 
-  board.innerHTML = listings.length
-    ? listings.map(traderCardHTML).join('')
-    : '<p class="empty-note">No listings to show.</p>';
+  board.innerHTML =
+    '<section class="board-subsection"><h3>Potential trades for you</h3>' + potentialTradesHTML() + '</section>' +
+    '<section class="board-subsection"><h3>What you have</h3>' + myHavesHTML() + '</section>' +
+    '<section class="board-subsection"><h3>What you want</h3>' + myWantsHTML() + '</section>' +
+    '<section class="board-subsection"><h3>What others are looking for</h3>' + othersWantsHTML() + '</section>' +
+    '<section class="board-subsection"><h3>What others have</h3>' + othersHavesHTML() + '</section>';
 }
 
 function setView(mode) {
@@ -595,6 +720,7 @@ $('add-card-btn').addEventListener('click', addToBinder);
 $('trader-name').addEventListener('input', function () {
   binder.trader = $('trader-name').value;
   saveBinder();
+  renderBoard();
 });
 $('binder-haves').addEventListener('click', onBinderClick);
 $('binder-wants').addEventListener('click', onBinderClick);
@@ -603,7 +729,6 @@ $('copy-json-btn').addEventListener('click', copyListingJSON);
 $('view-list-btn').addEventListener('click', function () { setView('list'); });
 $('view-grid-btn').addEventListener('click', function () { setView('grid'); });
 $('refresh-board-btn').addEventListener('click', loadBoard);
-$('trader-filter').addEventListener('change', renderBoard);
 $('find-card').addEventListener('input', renderBoard);
 
 /* ---------- init ---------- */

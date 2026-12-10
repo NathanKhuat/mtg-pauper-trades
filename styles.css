@@ -188,6 +188,25 @@ button:disabled { opacity: 0.5; cursor: default; }
 .search-result { margin-bottom: 1rem; }
 .search-result .trader-line { font-weight: 600; }
 
+/* --- board sections: you / others / potential trades --- */
+.board-subsection { margin-bottom: 1.5rem; }
+.board-subsection > h3 { color: #173f2c; margin: 0 0 0.5rem; }
+
+.match-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.match-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+  border: 1px solid #bcd6c2;
+  background: #f2f8f2;
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+}
+.match-row .match-side { color: #333; font-size: 0.95rem; }
+.match-row .match-trader { font-weight: 700; color: #173f2c; }
+.match-row .match-arrow { color: #173f2c; font-weight: 700; }
+
 .site-footer {
   text-align: center;
   color: #777;
