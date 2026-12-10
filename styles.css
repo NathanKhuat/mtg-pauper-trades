@@ -1,0 +1,204 @@
+/* Pauper Trades — styles */
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: #f4f1ea;
+  color: #222;
+  line-height: 1.5;
+}
+
+.site-header {
+  background: #173f2c;
+  color: #fff;
+  padding: 2rem 1rem 1.5rem;
+  text-align: center;
+}
+.site-header h1 { margin: 0 0 0.25rem; font-size: 2rem; letter-spacing: 0.02em; }
+.site-header .tagline { margin: 0; color: #cfe3d4; font-size: 1rem; }
+
+main { max-width: 1060px; margin: 0 auto; padding: 1rem; }
+
+.panel {
+  background: #fff;
+  border: 1px solid #ddd5c3;
+  border-radius: 10px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+.panel h2 { margin-top: 0; color: #173f2c; }
+.panel h3 { color: #173f2c; margin-bottom: 0.5rem; }
+
+.hint { color: #666; font-size: 0.9rem; }
+.status { font-size: 0.9rem; color: #555; margin-top: 0.5rem; min-height: 1.2em; }
+.status.error { color: #a33; }
+
+.field-label { display: block; font-weight: 600; margin: 0.75rem 0 0.25rem; }
+
+input[type="text"], input[type="number"], select {
+  font: inherit;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #bbb;
+  border-radius: 6px;
+  background: #fff;
+  width: 100%;
+  max-width: 420px;
+}
+input[type="number"] { max-width: 90px; }
+
+button {
+  font: inherit;
+  padding: 0.55rem 1rem;
+  border: 1px solid #173f2c;
+  border-radius: 6px;
+  background: #fff;
+  color: #173f2c;
+  cursor: pointer;
+}
+button:hover { background: #eef4ef; }
+button.primary { background: #173f2c; color: #fff; }
+button.primary:hover { background: #256047; }
+button.active { background: #173f2c; color: #fff; }
+button:disabled { opacity: 0.5; cursor: default; }
+
+.button-row { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 0.75rem; }
+
+/* --- add-card form --- */
+.autocomplete-wrap { position: relative; max-width: 420px; }
+.autocomplete-list {
+  position: absolute;
+  z-index: 10;
+  left: 0; right: 0;
+  background: #fff;
+  border: 1px solid #bbb;
+  border-radius: 0 0 6px 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+}
+.autocomplete-list.hidden { display: none; }
+.autocomplete-item { padding: 0.5rem 0.6rem; cursor: pointer; }
+.autocomplete-item:hover, .autocomplete-item.selected { background: #eef4ef; }
+
+.card-picker { margin-top: 0.75rem; }
+.card-picker.hidden { display: none; }
+.picker-row { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
+.card-preview { width: 146px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.2); }
+.picker-fields { flex: 1; min-width: 220px; }
+
+.add-row { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; margin-top: 1rem; }
+.add-row .field-label { margin: 0 0 0.25rem; }
+
+/* --- binder + board card rows --- */
+.binder-list { margin-bottom: 0.5rem; }
+.empty-note { color: #777; font-style: italic; }
+
+.have-item, .want-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid #eee;
+}
+.have-item img.thumb, .want-item img.thumb {
+  width: 44px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.have-info, .want-info { flex: 1; min-width: 0; }
+.have-info .name, .want-info .name { font-weight: 600; }
+.have-info .meta, .want-info .meta { color: #666; font-size: 0.85rem; }
+
+.foil-badge {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #6b4e00;
+  background: #ffe9a8;
+  border: 1px solid #d9b64a;
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  margin-left: 0.35rem;
+  vertical-align: middle;
+}
+
+.qty-btn {
+  padding: 0.15rem 0.55rem;
+  border-radius: 4px;
+  min-width: 2rem;
+}
+.qty { min-width: 2.5rem; text-align: center; font-weight: 600; }
+.remove-btn { border-color: #a33; color: #a33; padding: 0.15rem 0.55rem; }
+
+/* --- board --- */
+.board-controls {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+.board-controls input[type="text"] { flex: 1; min-width: 200px; }
+.view-toggle { display: flex; gap: 0; }
+.view-toggle button:first-child { border-radius: 6px 0 0 6px; }
+.view-toggle button:last-child { border-radius: 0 6px 6px 0; border-left: none; }
+
+.trader-card {
+  border: 1px solid #ddd5c3;
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.trader-card h3 { margin: 0 0 0.25rem; }
+.trader-card h3 a { color: #173f2c; text-decoration: none; }
+.trader-card h3 a:hover { text-decoration: underline; }
+.trader-meta { color: #777; font-size: 0.85rem; margin-bottom: 0.75rem; }
+.trader-card h4 { margin: 0.75rem 0 0.25rem; color: #444; font-size: 0.95rem; }
+
+.want-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.want-chip {
+  background: #eef4ef;
+  border: 1px solid #bcd6c2;
+  border-radius: 20px;
+  padding: 0.2rem 0.7rem;
+  font-size: 0.9rem;
+}
+
+/* Image view: haves become a grid of card images */
+.board-grid .haves-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 0.75rem;
+}
+.board-grid .have-item {
+  flex-direction: column;
+  align-items: stretch;
+  border: 1px solid #eee;
+  border-radius: 8px;
+  padding: 0.4rem;
+  text-align: center;
+}
+.board-grid .have-item img.thumb { width: 100%; border-radius: 6px; }
+.board-grid .have-info .meta { display: none; }
+.board-grid .have-item .qty-controls { display: none; }
+
+.search-result { margin-bottom: 1rem; }
+.search-result .trader-line { font-weight: 600; }
+
+.site-footer {
+  text-align: center;
+  color: #777;
+  font-size: 0.85rem;
+  padding: 1rem;
+}
+.site-footer a { color: #173f2c; }
+
+@media (max-width: 640px) {
+  .panel { padding: 1rem; }
+  .site-header h1 { font-size: 1.6rem; }
+  .add-row { flex-direction: column; align-items: stretch; }
+  .add-row input[type="number"] { max-width: none; }
+}

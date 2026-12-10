@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pauper Trades</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="site-header">
+  <h1>Pauper Trades</h1>
+  <p class="tagline">A trading board for Pauper players — show off the cards you're willing to trade, and find the ones you're looking for.</p>
+</header>
+
+<main>
+  <!-- ============ MY BINDER ============ -->
+  <section id="binder-section" class="panel">
+    <h2>My Binder</h2>
+    <p class="hint">Your binder lives only in this browser (localStorage). Nothing is uploaded until you submit it to the board below.</p>
+
+    <label class="field-label" for="trader-name">Your name</label>
+    <input id="trader-name" type="text" placeholder="Your Discord name (shown on your listing)" autocomplete="off">
+
+    <div class="add-card">
+      <label class="field-label" for="card-name">Add a card</label>
+      <div class="autocomplete-wrap">
+        <input id="card-name" type="text" placeholder="Start typing a card name…" autocomplete="off" spellcheck="false">
+        <div id="autocomplete-list" class="autocomplete-list hidden"></div>
+      </div>
+
+      <div id="card-picker" class="card-picker hidden">
+        <div id="card-status" class="status"></div>
+        <div class="picker-row">
+          <img id="card-preview" class="card-preview" alt="" hidden>
+          <div class="picker-fields">
+            <div id="printing-row">
+              <label class="field-label" for="printing-select">Printing</label>
+              <select id="printing-select"></select>
+            </div>
+            <div id="finish-row">
+              <label class="field-label" for="finish-select">Finish</label>
+              <select id="finish-select"></select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="add-row">
+        <label class="field-label" for="qty-input">Qty</label>
+        <input id="qty-input" type="number" min="1" max="8" value="1">
+        <label class="field-label" for="entry-type">Type</label>
+        <select id="entry-type">
+          <option value="have">Have (trading away)</option>
+          <option value="want">Want (looking for)</option>
+        </select>
+        <button id="add-card-btn" type="button">Add to my binder</button>
+      </div>
+      <div id="add-status" class="status"></div>
+    </div>
+
+    <h3>Haves</h3>
+    <div id="binder-haves" class="binder-list"></div>
+
+    <h3>Wants</h3>
+    <div id="binder-wants" class="binder-list"></div>
+  </section>
+
+  <!-- ============ SUBMIT ============ -->
+  <section id="submit-section" class="panel">
+    <h2>Share your binder</h2>
+    <p>Clicking submit opens a pre-filled GitHub issue — submit it and your listing appears on the board. To update your listing later, submit a new issue and close the old one.</p>
+    <p class="hint">You need a free GitHub account to post a listing. Browsing the board needs no account.</p>
+    <div class="button-row">
+      <button id="submit-binder-btn" type="button" class="primary">Submit my binder to the board</button>
+      <button id="copy-json-btn" type="button">Copy listing JSON</button>
+    </div>
+    <div id="submit-status" class="status"></div>
+  </section>
+
+  <!-- ============ COMMUNITY BOARD ============ -->
+  <section id="board-section" class="panel">
+    <h2>Community Board</h2>
+    <p class="hint">Listings are read from public GitHub Issues in this repo. Unauthenticated GitHub API requests are limited to 60 per hour, so if the board fails to load, wait a bit and try Refresh.</p>
+
+    <div class="board-controls">
+      <input id="find-card" type="text" placeholder="Find a card… e.g. Lightning Bolt" autocomplete="off" spellcheck="false">
+      <select id="trader-filter">
+        <option value="">All traders</option>
+      </select>
+      <div class="view-toggle" role="group" aria-label="Board view">
+        <button id="view-list-btn" type="button" class="active">List view</button>
+        <button id="view-grid-btn" type="button">Image view</button>
+      </div>
+      <button id="refresh-board-btn" type="button">Refresh</button>
+    </div>
+
+    <div id="board-status" class="status"></div>
+    <div id="board" class="board board-list"></div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <p>Card data and images: <a href="https://scryfall.com/" target="_blank" rel="noopener">Scryfall</a>. Listings are stored as public GitHub Issues in <a href="https://github.com/NathanKhuat/mtg-pauper-trades" target="_blank" rel="noopener">NathanKhuat/mtg-pauper-trades</a>. Pauper-legal cards only.</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

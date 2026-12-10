@@ -1,0 +1,609 @@
+'use strict';
+/*
+ * Pauper Trades — static trading board.
+ *
+ * No backend: shared listings live as GitHub Issues in this repo, labeled
+ * "listing". The board reads them with the public, unauthenticated GitHub API.
+ * Posting a listing opens a pre-filled "new issue" page on GitHub, so the
+ * user submits the issue from GitHub itself. The visitor's own in-progress
+ * binder is stored only in localStorage.
+ */
+
+var REPO = 'NathanKhuat/mtg-pauper-trades';
+var ISSUES_API = 'https://api.github.com/repos/' + REPO +
+  '/issues?labels=listing&state=open&per_page=100';
+var NEW_ISSUE_BASE = 'https://github.com/' + REPO + '/issues/new';
+var LS_KEY = 'pauper-trades-binder-v1';
+
+/* ---------- small helpers ---------- */
+
+function $(id) { return document.getElementById(id); }
+
+// Escape user-supplied text before injecting it into HTML.
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Card images: Scryfall puts image_uris on the card itself, but
+// double-faced cards carry them on card_faces[0] instead.
+function getImage(card, size) {
+  if (!card) return '';
+  var uris = card.image_uris ||
+    (card.card_faces && card.card_faces[0] && card.card_faces[0].image_uris);
+  return (uris && uris[size]) || '';
+}
+
+// Fallback image URL when we only have a Scryfall id (e.g. a listing entry
+// saved without an image URL).
+function imageByScryfallId(id, size) {
+  return 'https://api.scryfall.com/cards/' + id +
+    '?format=image&version=' + size;
+}
+
+function entryImage(entry, size) {
+  if (entry.image) return entry.image;
+  if (entry.scryfall_id) return imageByScryfallId(entry.scryfall_id, size);
+  return '';
+}
+
+function debounce(fn, ms) {
+  var timer = null;
+  return function () {
+    var args = arguments;
+    clearTimeout(timer);
+    timer = setTimeout(function () { fn.apply(null, args); }, ms);
+  };
+}
+
+function todayISO() { return new Date().toISOString().slice(0, 10); }
+
+/* ---------- binder state (localStorage) ---------- */
+
+function defaultBinder() { return { trader: '', haves: [], wants: [] }; }
+
+function loadBinder() {
+  try {
+    var raw = localStorage.getItem(LS_KEY);
+    if (!raw) return defaultBinder();
+    var b = JSON.parse(raw);
+    if (!b || typeof b !== 'object') return defaultBinder();
+    b.trader = typeof b.trader === 'string' ? b.trader : '';
+    b.haves = Array.isArray(b.haves) ? b.haves : [];
+    b.wants = Array.isArray(b.wants) ? b.wants : [];
+    return b;
+  } catch (e) {
+    return defaultBinder();
+  }
+}
+
+function saveBinder() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(binder)); } catch (e) { /* ignore */ }
+}
+
+var binder = loadBinder();
+
+/* ---------- add-card form: Scryfall autocomplete + printings ---------- */
+
+var selectedCardName = '';
+var selectedPrintings = [];   // Pauper-legal printings of the selected card
+var selectedPrinting = null;  // the printing chosen in the picker
+
+// Scryfall autocomplete: https://api.scryfall.com/cards/autocomplete?q=...
+var fetchSuggestions = debounce(function () {
+  var q = $('card-name').value.trim();
+  var list = $('autocomplete-list');
+  if (q.length < 2) { list.classList.add('hidden'); list.innerHTML = ''; return; }
+  fetch('https://api.scryfall.com/cards/autocomplete?q=' + encodeURIComponent(q))
+    .then(function (res) { return res.json(); })
+    .then(function (data) {
+      var names = (data && data.data) || [];
+      if (!names.length) { list.classList.add('hidden'); list.innerHTML = ''; return; }
+      list.innerHTML = names.map(function (n) {
+        return '<div class="autocomplete-item" data-name="' + esc(n) + '">' + esc(n) + '</div>';
+      }).join('');
+      list.classList.remove('hidden');
+    })
+    .catch(function () { list.classList.add('hidden'); });
+}, 250);
+
+function hideAutocomplete() {
+  $('autocomplete-list').classList.add('hidden');
+}
+
+// Fetch every printing of a card (unique=prints), following pagination.
+// q=!"Name" is Scryfall's exact-name search.
+async function fetchAllPrintings(name) {
+  var url = 'https://api.scryfall.com/cards/search?q=' +
+    encodeURIComponent('!"' + name + '"') + '&unique=prints';
+  var out = [];
+  for (var page = 0; page < 3; page++) {
+    var res = await fetch(url);
+    if (!res.ok) throw new Error('Scryfall search failed');
+    var data = await res.json();
+    out = out.concat(data.data || []);
+    if (!data.has_more || !data.next_page) break;
+    url = data.next_page;
+  }
+  return out;
+}
+
+async function selectCard(name) {
+  selectedCardName = name;
+  $('card-name').value = name;
+  hideAutocomplete();
+  var picker = $('card-picker');
+  var status = $('card-status');
+  picker.classList.remove('hidden');
+  status.textContent = 'Loading printings…';
+  $('card-preview').hidden = true;
+  $('printing-select').innerHTML = '';
+  $('finish-select').innerHTML = '';
+  selectedPrintings = [];
+  selectedPrinting = null;
+
+  try {
+    var printings = await fetchAllPrintings(name);
+    // Pauper legality lives on the card object itself (same card, every
+    // printing), so filter the printings to the legal ones. If none are
+    // legal, the card cannot be traded here.
+    var legal = printings.filter(function (c) {
+      return c.legalities && c.legalities.pauper === 'legal';
+    });
+    if (!legal.length) {
+      status.textContent = '"' + name + '" is not legal in Pauper, so it cannot be listed here.';
+      status.classList.add('error');
+      return;
+    }
+    status.classList.remove('error');
+    status.textContent = '';
+    // Newest printing first.
+    legal.sort(function (a, b) {
+      return (b.released_at || '').localeCompare(a.released_at || '');
+    });
+    selectedPrintings = legal;
+    var sel = $('printing-select');
+    sel.innerHTML = legal.map(function (c, i) {
+      var label = c.set_name + ' (' + c.set.toUpperCase() + ') #' + c.collector_number;
+      return '<option value="' + i + '">' + esc(label) + '</option>';
+    }).join('');
+    updatePrintingSelection();
+  } catch (e) {
+    status.textContent = 'Could not load printings from Scryfall. Check your connection and try again.';
+    status.classList.add('error');
+  }
+}
+
+function updatePrintingSelection() {
+  var sel = $('printing-select');
+  var idx = parseInt(sel.value, 10);
+  selectedPrinting = selectedPrintings[idx] || null;
+  if (!selectedPrinting) return;
+  var preview = $('card-preview');
+  var img = getImage(selectedPrinting, 'normal');
+  if (img) { preview.src = img; preview.hidden = false; }
+  else { preview.hidden = true; }
+  // Finish options come from the printing's finishes list.
+  var finishes = selectedPrinting.finishes || ['nonfoil'];
+  $('finish-select').innerHTML = finishes.map(function (f) {
+    var label = f === 'foil' ? 'Foil' : (f === 'etched' ? 'Etched' : 'Non-foil');
+    return '<option value="' + esc(f) + '">' + esc(label) + '</option>';
+  }).join('');
+}
+
+// "Want" entries need only a name and quantity, so hide the printing and
+// finish pickers when the user is adding a want.
+function updateFormVisibility() {
+  var isWant = $('entry-type').value === 'want';
+  $('printing-row').style.display = isWant ? 'none' : '';
+  $('finish-row').style.display = isWant ? 'none' : '';
+}
+
+function addToBinder() {
+  var status = $('add-status');
+  status.classList.remove('error');
+  var name = selectedCardName || $('card-name').value.trim();
+  if (!name) {
+    status.textContent = 'Pick a card first — start typing its name above.';
+    status.classList.add('error');
+    return;
+  }
+  var qty = parseInt($('qty-input').value, 10);
+  if (isNaN(qty) || qty < 1) qty = 1;
+  if (qty > 8) qty = 8;
+
+  if ($('entry-type').value === 'want') {
+    // Merge with an existing want for the same card (case-insensitive).
+    var existing = binder.wants.filter(function (w) {
+      return w.name.toLowerCase() === name.toLowerCase();
+    })[0];
+    if (existing) {
+      existing.quantity = Math.min(8, existing.quantity + qty);
+    } else {
+      var img = selectedPrinting ? getImage(selectedPrinting, 'small') : '';
+      var scryId = selectedPrinting ? selectedPrinting.id : '';
+      binder.wants.push({ name: name, quantity: qty, scryfall_id: scryId, image: img });
+    }
+    status.textContent = 'Added "' + name + '" to your wants.';
+  } else {
+    if (!selectedPrinting) {
+      status.textContent = 'Pick a printing for this card first.';
+      status.classList.add('error');
+      return;
+    }
+    var finish = $('finish-select').value || 'nonfoil';
+    var isFoil = finish === 'foil';
+    // Merge with an identical have (same printing + finish).
+    var dup = binder.haves.filter(function (h) {
+      return h.scryfall_id === selectedPrinting.id && !!h.foil === isFoil;
+    })[0];
+    if (dup) {
+      dup.quantity = Math.min(8, dup.quantity + qty);
+    } else {
+      binder.haves.push({
+        name: selectedPrinting.name,
+        set: selectedPrinting.set.toUpperCase(),
+        set_name: selectedPrinting.set_name,
+        collector_number: selectedPrinting.collector_number,
+        foil: isFoil,
+        quantity: qty,
+        scryfall_id: selectedPrinting.id,
+        image: getImage(selectedPrinting, 'small')
+      });
+    }
+    status.textContent = 'Added "' + selectedPrinting.name + '" to your haves.';
+  }
+
+  saveBinder();
+  renderBinder();
+  // Reset the form for the next card, but keep the trader name.
+  $('card-name').value = '';
+  selectedCardName = '';
+  selectedPrintings = [];
+  selectedPrinting = null;
+  $('card-picker').classList.add('hidden');
+  $('qty-input').value = 1;
+}
+
+/* ---------- binder rendering ---------- */
+
+function haveRowHTML(h, i) {
+  var img = entryImage(h, 'small');
+  var imgTag = img ? '<img class="thumb" src="' + esc(img) + '" alt="">' : '';
+  var foil = h.foil ? '<span class="foil-badge">FOIL</span>' : '';
+  return '<div class="have-item">' + imgTag +
+    '<div class="have-info"><div class="name">' + esc(h.name) + foil + '</div>' +
+    '<div class="meta">' + esc(h.set_name || h.set || '') +
+    (h.set ? ' (' + esc(h.set) + ')' : '') +
+    (h.collector_number ? ' #' + esc(h.collector_number) : '') + '</div></div>' +
+    '<div class="qty-controls">' +
+    '<button type="button" class="qty-btn" data-list="haves" data-index="' + i + '" data-action="dec">−</button>' +
+    '<span class="qty">×' + h.quantity + '</span>' +
+    '<button type="button" class="qty-btn" data-list="haves" data-index="' + i + '" data-action="inc">+</button>' +
+    '</div>' +
+    '<button type="button" class="remove-btn" data-list="haves" data-index="' + i + '" data-action="remove">✕</button>' +
+    '</div>';
+}
+
+function wantRowHTML(w, i) {
+  var img = entryImage(w, 'small');
+  var imgTag = img ? '<img class="thumb" src="' + esc(img) + '" alt="">' : '';
+  return '<div class="want-item">' + imgTag +
+    '<div class="want-info"><div class="name">' + esc(w.name) + '</div></div>' +
+    '<div class="qty-controls">' +
+    '<button type="button" class="qty-btn" data-list="wants" data-index="' + i + '" data-action="dec">−</button>' +
+    '<span class="qty">×' + w.quantity + '</span>' +
+    '<button type="button" class="qty-btn" data-list="wants" data-index="' + i + '" data-action="inc">+</button>' +
+    '</div>' +
+    '<button type="button" class="remove-btn" data-list="wants" data-index="' + i + '" data-action="remove">✕</button>' +
+    '</div>';
+}
+
+function renderBinder() {
+  $('trader-name').value = binder.trader;
+  $('binder-haves').innerHTML = binder.haves.length
+    ? binder.haves.map(haveRowHTML).join('')
+    : '<p class="empty-note">No haves yet — add a card above.</p>';
+  $('binder-wants').innerHTML = binder.wants.length
+    ? binder.wants.map(wantRowHTML).join('')
+    : '<p class="empty-note">No wants yet — add a card above.</p>';
+}
+
+// One delegated handler for every qty/remove button in both binder lists.
+function onBinderClick(e) {
+  var btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  var list = binder[btn.getAttribute('data-list')];
+  var idx = parseInt(btn.getAttribute('data-index'), 10);
+  var item = list[idx];
+  if (!item) return;
+  var action = btn.getAttribute('data-action');
+  if (action === 'inc') item.quantity = Math.min(8, item.quantity + 1);
+  else if (action === 'dec') item.quantity = Math.max(1, item.quantity - 1);
+  else if (action === 'remove') list.splice(idx, 1);
+  saveBinder();
+  renderBinder();
+}
+
+/* ---------- submit: build the issue ---------- */
+
+function buildListing() {
+  return {
+    trader: binder.trader.trim(),
+    updated: todayISO(),
+    haves: binder.haves.map(function (h) {
+      return {
+        name: h.name,
+        set: h.set || '',
+        collector_number: h.collector_number || '',
+        foil: !!h.foil,
+        quantity: h.quantity,
+        scryfall_id: h.scryfall_id || ''
+      };
+    }),
+    wants: binder.wants.map(function (w) {
+      return { name: w.name, quantity: w.quantity };
+    })
+  };
+}
+
+// Human-readable summary + the machine-readable JSON block. The board
+// parses the ```json block out of the issue body.
+function buildIssueBody(listing) {
+  var lines = [];
+  lines.push('Trade listing for ' + listing.trader + ' (updated ' + listing.updated + ').');
+  lines.push('');
+  lines.push('Haves (' + listing.haves.length + '):');
+  listing.haves.forEach(function (h) {
+    lines.push('- ' + h.quantity + 'x ' + h.name +
+      (h.set ? ' [' + h.set + ' #' + h.collector_number + ']' : '') +
+      (h.foil ? ' (foil)' : ''));
+  });
+  lines.push('');
+  lines.push('Wants (' + listing.wants.length + '):');
+  listing.wants.forEach(function (w) {
+    lines.push('- ' + w.quantity + 'x ' + w.name);
+  });
+  lines.push('');
+  lines.push('```json');
+  lines.push(JSON.stringify(listing, null, 2));
+  lines.push('```');
+  return lines.join('\n');
+}
+
+function submitBinder() {
+  var status = $('submit-status');
+  status.classList.remove('error');
+  if (!binder.trader.trim()) {
+    status.textContent = 'Enter your name at the top of the My Binder section first.';
+    status.classList.add('error');
+    return;
+  }
+  if (!binder.haves.length && !binder.wants.length) {
+    status.textContent = 'Your binder is empty — add at least one have or want first.';
+    status.classList.add('error');
+    return;
+  }
+  var listing = buildListing();
+  var params = new URLSearchParams({
+    labels: 'listing',
+    title: 'Trade listing: ' + listing.trader,
+    body: buildIssueBody(listing)
+  });
+  window.open(NEW_ISSUE_BASE + '?' + params.toString(), '_blank');
+  status.textContent = 'Opened a pre-filled issue on GitHub — submit it there and your listing will appear on the board.';
+}
+
+function copyListingJSON() {
+  var status = $('submit-status');
+  status.classList.remove('error');
+  if (!binder.trader.trim()) {
+    status.textContent = 'Enter your name at the top of the My Binder section first.';
+    status.classList.add('error');
+    return;
+  }
+  var text = JSON.stringify(buildListing(), null, 2);
+  function done() { status.textContent = 'Listing JSON copied to the clipboard.'; }
+  function fallback() {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); }
+    catch (e) {
+      status.textContent = 'Copy failed — your browser blocked clipboard access.';
+      status.classList.add('error');
+    }
+    document.body.removeChild(ta);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(fallback);
+  } else {
+    fallback();
+  }
+}
+
+/* ---------- community board: read listings from GitHub Issues ---------- */
+
+var boardListings = [];  // parsed listings: {trader, updated, haves, wants, issueUrl}
+var viewMode = 'list';
+
+// Parse a listing out of an issue body. The JSON lives in a ```json code
+// block; anything else in the body is ignored. Returns null if the issue
+// does not contain a valid listing.
+function parseListingFromIssue(issue) {
+  var body = issue.body || '';
+  var m = body.match(/```json\s*([\s\S]*?)\s*```/);
+  if (!m) return null;
+  var data;
+  try { data = JSON.parse(m[1]); } catch (e) { return null; }
+  if (!data || typeof data.trader !== 'string' || !data.trader.trim()) return null;
+  if (!Array.isArray(data.haves)) data.haves = [];
+  if (!Array.isArray(data.wants)) data.wants = [];
+  data.issueUrl = issue.html_url || '';
+  return data;
+}
+
+async function loadBoard() {
+  var status = $('board-status');
+  var board = $('board');
+  status.classList.remove('error');
+  status.textContent = 'Loading listings…';
+  board.innerHTML = '';
+  try {
+    var res = await fetch(ISSUES_API);
+    if (!res.ok) throw new Error('GitHub API returned ' + res.status);
+    var issues = await res.json();
+    boardListings = [];
+    var skipped = 0;
+    issues.forEach(function (issue) {
+      var listing = parseListingFromIssue(issue);
+      if (listing) boardListings.push(listing);
+      else skipped++;
+    });
+    populateTraderFilter();
+    renderBoard();
+    if (!boardListings.length) {
+      status.textContent = 'No listings yet — be the first to share your binder above!';
+    } else {
+      status.textContent = boardListings.length + ' trader' +
+        (boardListings.length === 1 ? '' : 's') + ' on the board' +
+        (skipped ? ' (' + skipped + ' issue' + (skipped === 1 ? '' : 's') + ' skipped: no valid listing found)' : '') +
+        '. Last updated ' + todayISO() + '.';
+    }
+  } catch (e) {
+    boardListings = [];
+    renderBoard();
+    status.textContent = 'Could not load listings from GitHub right now. ' +
+      'The board reads public issues, and unauthenticated requests are limited to 60 per hour — ' +
+      'wait a bit and press Refresh, or check the issues directly on GitHub.';
+    status.classList.add('error');
+  }
+}
+
+function populateTraderFilter() {
+  var sel = $('trader-filter');
+  var current = sel.value;
+  var names = boardListings.map(function (l) { return l.trader; })
+    .filter(function (v, i, a) { return a.indexOf(v) === i; })
+    .sort();
+  sel.innerHTML = '<option value="">All traders</option>' +
+    names.map(function (n) {
+      return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
+    }).join('');
+  sel.value = names.indexOf(current) !== -1 ? current : '';
+}
+
+function haveItemHTML(h) {
+  var img = entryImage(h, 'small');
+  var imgTag = img ? '<img class="thumb" src="' + esc(img) + '" alt="">' : '';
+  var foil = h.foil ? '<span class="foil-badge">FOIL</span>' : '';
+  return '<div class="have-item">' + imgTag +
+    '<div class="have-info"><div class="name">' + esc(h.name) + foil + '</div>' +
+    '<div class="meta">' + esc(h.set_name || h.set || '') +
+    (h.set ? ' (' + esc(h.set) + ')' : '') +
+    (h.collector_number ? ' #' + esc(h.collector_number) : '') + '</div></div>' +
+    '<span class="qty">×' + h.quantity + '</span></div>';
+}
+
+function traderCardHTML(l) {
+  var haves = l.haves.length
+    ? '<div class="haves-list">' + l.haves.map(haveItemHTML).join('') + '</div>'
+    : '<p class="empty-note">No haves listed.</p>';
+  var wants = l.wants.length
+    ? '<div class="want-chips">' + l.wants.map(function (w) {
+        return '<span class="want-chip">' + esc(w.name) + ' ×' + w.quantity + '</span>';
+      }).join('') + '</div>'
+    : '<p class="empty-note">No wants listed.</p>';
+  return '<div class="trader-card"><h3>' + esc(l.trader) +
+    (l.issueUrl ? ' <a href="' + esc(l.issueUrl) + '" target="_blank" rel="noopener">↗ issue</a>' : '') + '</h3>' +
+    '<div class="trader-meta">Updated ' + esc(l.updated || 'unknown') + '</div>' +
+    '<h4>Haves</h4>' + haves +
+    '<h4>Wants</h4>' + wants + '</div>';
+}
+
+function renderBoard() {
+  var board = $('board');
+  var query = $('find-card').value.trim().toLowerCase();
+  var traderFilter = $('trader-filter').value;
+
+  var listings = boardListings.filter(function (l) {
+    return !traderFilter || l.trader === traderFilter;
+  });
+
+  if (query) {
+    // Card search: show every trader who has (or wants) the card.
+    var rows = [];
+    listings.forEach(function (l) {
+      var has = l.haves.filter(function (h) {
+        return h.name.toLowerCase().indexOf(query) !== -1;
+      });
+      var wants = l.wants.filter(function (w) {
+        return w.name.toLowerCase().indexOf(query) !== -1;
+      });
+      if (has.length || wants.length) {
+        rows.push('<div class="trader-card search-result"><h3>' + esc(l.trader) + '</h3>' +
+          (has.length ? '<h4>Has</h4><div class="haves-list">' +
+            has.map(haveItemHTML).join('') + '</div>' : '') +
+          (wants.length ? '<h4>Wants</h4><div class="want-chips">' +
+            wants.map(function (w) {
+              return '<span class="want-chip">' + esc(w.name) + ' ×' + w.quantity + '</span>';
+            }).join('') + '</div>' : '') + '</div>');
+      }
+    });
+    board.innerHTML = rows.length
+      ? rows.join('')
+      : '<p class="empty-note">Nobody on the board has or wants a card matching "' + esc($('find-card').value.trim()) + '".</p>';
+    return;
+  }
+
+  board.innerHTML = listings.length
+    ? listings.map(traderCardHTML).join('')
+    : '<p class="empty-note">No listings to show.</p>';
+}
+
+function setView(mode) {
+  viewMode = mode;
+  $('board').className = 'board board-' + mode;
+  $('view-list-btn').classList.toggle('active', mode === 'list');
+  $('view-grid-btn').classList.toggle('active', mode === 'grid');
+}
+
+/* ---------- wire up ---------- */
+
+$('card-name').addEventListener('input', fetchSuggestions);
+$('autocomplete-list').addEventListener('click', function (e) {
+  var item = e.target.closest('.autocomplete-item');
+  if (item) selectCard(item.getAttribute('data-name'));
+});
+$('card-name').addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') hideAutocomplete();
+});
+document.addEventListener('click', function (e) {
+  if (!e.target.closest('.autocomplete-wrap')) hideAutocomplete();
+});
+$('printing-select').addEventListener('change', updatePrintingSelection);
+$('entry-type').addEventListener('change', updateFormVisibility);
+$('add-card-btn').addEventListener('click', addToBinder);
+$('trader-name').addEventListener('input', function () {
+  binder.trader = $('trader-name').value;
+  saveBinder();
+});
+$('binder-haves').addEventListener('click', onBinderClick);
+$('binder-wants').addEventListener('click', onBinderClick);
+$('submit-binder-btn').addEventListener('click', submitBinder);
+$('copy-json-btn').addEventListener('click', copyListingJSON);
+$('view-list-btn').addEventListener('click', function () { setView('list'); });
+$('view-grid-btn').addEventListener('click', function () { setView('grid'); });
+$('refresh-board-btn').addEventListener('click', loadBoard);
+$('trader-filter').addEventListener('change', renderBoard);
+$('find-card').addEventListener('input', renderBoard);
+
+/* ---------- init ---------- */
+updateFormVisibility();
+renderBinder();
+loadBoard();
