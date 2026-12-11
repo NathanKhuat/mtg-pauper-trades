@@ -358,6 +358,7 @@ function renderBinder() {
   $('binder-wants').innerHTML = binder.wants.length
     ? binder.wants.map(wantRowHTML).join('')
     : '<p class="empty-note">No wants yet — add a card above.</p>';
+  hydrateWantImages();
 }
 
 // One delegated handler for every qty/remove button in both binder lists.
@@ -661,12 +662,66 @@ function havesListHTML(haves) {
     : '<p class="empty-note">No haves listed.</p>';
 }
 
-function wantChipsHTML(wants) {
+// Wants render like haves: a card image row. Entries saved by the current
+// version carry a Scryfall id, so the image URL is built directly. Older
+// entries without one get a data-card-name hook; hydrateWantImages fills
+// those in from Scryfall after rendering (and drops the image when the
+// name is not a real card).
+function wantItemHTML(w) {
+  var img = entryImage(w, 'small');
+  var imgTag;
+  if (img) {
+    imgTag = '<img class="thumb" src="' + esc(img) + '" alt="">';
+  } else if (w.name) {
+    imgTag = '<img class="thumb" data-card-name="' + esc(w.name) + '" alt="" hidden>';
+  } else {
+    imgTag = '';
+  }
+  return '<div class="want-item">' + imgTag +
+    '<div class="want-info"><div class="name">' + esc(w.name) + '</div></div>' +
+    '<span class="qty">×' + w.quantity + '</span></div>';
+}
+
+function wantsListHTML(wants) {
   return wants.length
-    ? '<div class="want-chips">' + wants.map(function (w) {
-        return '<span class="want-chip">' + esc(w.name) + ' ×' + w.quantity + '</span>';
-      }).join('') + '</div>'
+    ? '<div class="wants-list">' + wants.map(wantItemHTML).join('') + '</div>'
     : '<p class="empty-note">No wants listed.</p>';
+}
+
+var wantImageCache = {};  // normalized card name -> small image url, or false
+
+async function hydrateWantImages() {
+  if (!document.querySelectorAll) return;
+  var imgs = document.querySelectorAll('img[data-card-name]');
+  if (!imgs.length) return;
+  var names = {};
+  imgs.forEach(function (img) {
+    var raw = img.getAttribute('data-card-name') || '';
+    var key = normName(raw);
+    if (!(key in wantImageCache) && !(key in names)) names[key] = raw;
+  });
+  await Promise.all(Object.keys(names).map(async function (key) {
+    try {
+      var res = await fetch('https://api.scryfall.com/cards/named?exact=' +
+        encodeURIComponent(names[key]));
+      if (!res.ok) { wantImageCache[key] = false; return; }
+      var card = await res.json();
+      wantImageCache[key] = getImage(card, 'small') || false;
+    } catch (e) {
+      wantImageCache[key] = false;
+    }
+  }));
+  imgs.forEach(function (img) {
+    var key = normName(img.getAttribute('data-card-name') || '');
+    var url = wantImageCache[key];
+    if (url) {
+      img.src = url;
+      img.hidden = false;
+      img.removeAttribute('data-card-name');
+    } else {
+      img.remove();
+    }
+  });
 }
 
 function traderCardHTML(l, inner) {
@@ -689,10 +744,10 @@ function myHavesHTML() {
 
 function myWantsHTML() {
   var me = myListing();
-  if (me) return wantChipsHTML(me.wants);
+  if (me) return wantsListHTML(me.wants);
   if (binder.wants.length) {
     return '<p class="hint">In this browser only — post your binder above to share them.</p>' +
-      wantChipsHTML(binder.wants);
+      wantsListHTML(binder.wants);
   }
   return '<p class="empty-note">Nothing yet — add cards to your binder above.</p>';
 }
@@ -760,7 +815,7 @@ function othersWantsHTML() {
   var others = otherListings().filter(function (l) { return l.wants.length; });
   if (!others.length) return '<p class="empty-note">Nobody else is looking for anything right now.</p>';
   return others.map(function (l) {
-    return traderCardHTML(l, '<h4>Looking for</h4>' + wantChipsHTML(l.wants));
+    return traderCardHTML(l, '<h4>Looking for</h4>' + wantsListHTML(l.wants));
   }).join('');
 }
 
@@ -790,12 +845,13 @@ function renderBoard() {
         rows.push('<div class="trader-card search-result"><h3>' + esc(l.trader) + '</h3>' +
           (has.length ? '<h4>Has</h4><div class="haves-list">' +
             has.map(haveItemHTML).join('') + '</div>' : '') +
-          (wants.length ? '<h4>Wants</h4>' + wantChipsHTML(wants) : '') + '</div>');
+          (wants.length ? '<h4>Wants</h4>' + wantsListHTML(wants) : '') + '</div>');
       }
     });
     board.innerHTML = rows.length
       ? rows.join('')
       : '<p class="empty-note">Nobody on the board has or wants a card matching "' + esc($('find-card').value.trim()) + '".</p>';
+    hydrateWantImages();
     return;
   }
 
@@ -805,6 +861,7 @@ function renderBoard() {
     '<section class="board-subsection"><h3>What you want</h3>' + myWantsHTML() + '</section>' +
     '<section class="board-subsection"><h3>What others are looking for</h3>' + othersWantsHTML() + '</section>' +
     '<section class="board-subsection"><h3>What others have</h3>' + othersHavesHTML() + '</section>';
+  hydrateWantImages();
 }
 
 function setView(mode) {

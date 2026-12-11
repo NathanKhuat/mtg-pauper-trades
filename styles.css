@@ -158,14 +158,21 @@ button:disabled { opacity: 0.5; cursor: default; }
 .trader-meta { color: #777; font-size: 0.85rem; margin-bottom: 0.75rem; }
 .trader-card h4 { margin: 0.75rem 0 0.25rem; color: #444; font-size: 0.95rem; }
 
-.want-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.want-chip {
-  background: #eef4ef;
-  border: 1px solid #bcd6c2;
-  border-radius: 20px;
-  padding: 0.2rem 0.7rem;
-  font-size: 0.9rem;
+/* Image view: wants become a grid of card images, like haves */
+.board-grid .wants-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 0.75rem;
 }
+.board-grid .want-item {
+  flex-direction: column;
+  align-items: stretch;
+  border: 1px solid #eee;
+  border-radius: 8px;
+  padding: 0.4rem;
+  text-align: center;
+}
+.board-grid .want-item img.thumb { width: 100%; border-radius: 6px; }
 
 /* Image view: haves become a grid of card images */
 .board-grid .haves-list {
