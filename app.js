@@ -230,11 +230,44 @@ function updatePrintingSelection() {
   if (img) { preview.src = img; preview.hidden = false; }
   else { preview.hidden = true; }
   // Finish options come from the printing's finishes list.
-  var finishes = selectedPrinting.finishes || ['nonfoil'];
-  $('finish-select').innerHTML = finishes.map(function (f) {
+  updateFinishOptions();
+}
+
+// Finish options for the selected card. A have is tied to one printing, so
+// its finishes come from that printing. A want is not tied to a printing —
+// the trader wants the card in that finish from any printing — so its
+// options are the union across all legal printings. Without the union, a
+// card whose newest printing is non-foil-only (e.g. Tireless Tribe, whose
+// newest printing is The List) could never be wanted in foil.
+function updateFinishOptions() {
+  if (!selectedPrinting) return;
+  var sel = $('finish-select');
+  var previous = sel.value;
+  var finishes;
+  if ($('entry-type').value === 'want') {
+    var order = { nonfoil: 0, foil: 1, etched: 2 };
+    var seen = {};
+    finishes = [];
+    selectedPrintings.forEach(function (p) {
+      (p.finishes || []).forEach(function (f) {
+        if (!seen[f]) { seen[f] = true; finishes.push(f); }
+      });
+    });
+    finishes.sort(function (a, b) {
+      var oa = order[a] === undefined ? 3 : order[a];
+      var ob = order[b] === undefined ? 3 : order[b];
+      return oa - ob;
+    });
+    if (!finishes.length) finishes = ['nonfoil'];
+  } else {
+    finishes = selectedPrinting.finishes || ['nonfoil'];
+  }
+  sel.innerHTML = finishes.map(function (f) {
     var label = f === 'foil' ? 'Foil' : (f === 'etched' ? 'Etched' : 'Non-foil');
     return '<option value="' + esc(f) + '">' + esc(label) + '</option>';
   }).join('');
+  // Keep the previous choice when it is still offered.
+  if (finishes.indexOf(previous) !== -1) sel.value = previous;
 }
 
 // Wants need a name, a quantity, and a finish, but no printing choice:
@@ -244,6 +277,9 @@ function updatePrintingSelection() {
 function updateFormVisibility() {
   var isWant = $('entry-type').value === 'want';
   $('printing-row').style.display = isWant ? 'none' : '';
+  // The finish options depend on the entry type (union for wants, single
+  // printing for haves), so rebuild them when the type changes.
+  updateFinishOptions();
 }
 
 function addToBinder() {
@@ -266,9 +302,13 @@ function addToBinder() {
   if ($('entry-type').value === 'want') {
     var wantFinish = $('finish-select').value || 'nonfoil';
     var wantIsFoil = wantFinish === 'foil';
-    // Merge with an existing want for the same card and finish.
+    // Merge with an existing want for the same card and finish. A want
+    // with no finish recorded (posted before wants had one) takes the
+    // finish being added, so re-adding a card with a finish fills it in
+    // instead of duplicating the want.
     var existing = binder.wants.filter(function (w) {
-      return normName(w.name) === normName(name) && !!w.foil === wantIsFoil;
+      return normName(w.name) === normName(name) &&
+        (w.foil === undefined || !!w.foil === wantIsFoil);
     })[0];
     if (existing) {
       existing.quantity = Math.min(8, existing.quantity + qty);
@@ -607,10 +647,11 @@ function mergeListingsIntoBinder(listings) {
     });
     l.wants.forEach(function (w) {
       // A foil want and a non-foil want of the same card are different
-      // entries; an unknown finish (listings posted before wants had one)
-      // matches a non-foil binder want and fills its finish in.
+      // entries; a want with no finish recorded matches either side, and
+      // fills in the finish when the other side has one.
       var match = binder.wants.filter(function (b) {
-        return normName(b.name) === normName(w.name) && !!b.foil === !!w.foil;
+        return normName(b.name) === normName(w.name) &&
+          (b.foil === undefined || w.foil === undefined || !!b.foil === !!w.foil);
       })[0];
       if (!match) {
         var entry = {
