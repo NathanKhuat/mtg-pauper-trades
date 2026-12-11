@@ -140,8 +140,14 @@ button:disabled { opacity: 0.5; cursor: default; }
   vertical-align: middle;
 }
 
+.qty-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 .qty-btn {
-  padding: 0.15rem 0.55rem;
+  padding: 0.25rem 0.6rem;
   border-radius: 4px;
   min-width: 2rem;
 }
