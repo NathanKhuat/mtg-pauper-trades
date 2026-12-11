@@ -125,6 +125,21 @@ button:disabled { opacity: 0.5; cursor: default; }
   vertical-align: middle;
 }
 
+/* Neutral finish badge for non-foil cards, matching the foil badge shape */
+.finish-badge {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #555;
+  background: #eee;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  margin-left: 0.35rem;
+  vertical-align: middle;
+}
+
 .qty-btn {
   padding: 0.15rem 0.55rem;
   border-radius: 4px;

@@ -237,13 +237,13 @@ function updatePrintingSelection() {
   }).join('');
 }
 
-// "Want" entries need only a name and quantity, so hide the printing and
-// finish pickers when the user is adding a want. The card itself still has
-// to come from the Scryfall suggestions (see addToBinder).
+// Wants need a name, a quantity, and a finish, but no printing choice:
+// the printing picker is hidden when adding a want. The finish picker
+// stays visible, so a want can ask for a foil or a non-foil copy. The card
+// itself still has to come from the Scryfall suggestions (see addToBinder).
 function updateFormVisibility() {
   var isWant = $('entry-type').value === 'want';
   $('printing-row').style.display = isWant ? 'none' : '';
-  $('finish-row').style.display = isWant ? 'none' : '';
 }
 
 function addToBinder() {
@@ -264,18 +264,22 @@ function addToBinder() {
   if (qty > 8) qty = 8;
 
   if ($('entry-type').value === 'want') {
-    // Merge with an existing want for the same card (case-insensitive).
+    var wantFinish = $('finish-select').value || 'nonfoil';
+    var wantIsFoil = wantFinish === 'foil';
+    // Merge with an existing want for the same card and finish.
     var existing = binder.wants.filter(function (w) {
-      return normName(w.name) === normName(name);
+      return normName(w.name) === normName(name) && !!w.foil === wantIsFoil;
     })[0];
     if (existing) {
       existing.quantity = Math.min(8, existing.quantity + qty);
       if (!existing.scryfall_id) existing.scryfall_id = selectedPrinting.id;
       if (!existing.image) existing.image = getImage(selectedPrinting, 'small');
+      existing.foil = wantIsFoil;
     } else {
       binder.wants.push({
         name: name,
         quantity: qty,
+        foil: wantIsFoil,
         scryfall_id: selectedPrinting.id,
         image: getImage(selectedPrinting, 'small')
       });
@@ -321,7 +325,7 @@ function addToBinder() {
 function haveRowHTML(h, i) {
   var img = entryImage(h, 'small');
   var imgTag = img ? '<img class="thumb" src="' + esc(img) + '" alt="">' : '';
-  var foil = h.foil ? '<span class="foil-badge">FOIL</span>' : '';
+  var foil = finishBadgeHTML(h);
   return '<div class="have-item">' + imgTag +
     '<div class="have-info"><div class="name">' + esc(h.name) + foil + '</div>' +
     '<div class="meta">' + esc(h.set_name || h.set || '') +
@@ -340,7 +344,7 @@ function wantRowHTML(w, i) {
   var img = entryImage(w, 'small');
   var imgTag = img ? '<img class="thumb" src="' + esc(img) + '" alt="">' : '';
   return '<div class="want-item">' + imgTag +
-    '<div class="want-info"><div class="name">' + esc(w.name) + '</div></div>' +
+    '<div class="want-info"><div class="name">' + esc(w.name) + finishBadgeHTML(w) + '</div></div>' +
     '<div class="qty-controls">' +
     '<button type="button" class="qty-btn" data-list="wants" data-index="' + i + '" data-action="dec">−</button>' +
     '<span class="qty">×' + w.quantity + '</span>' +
@@ -394,9 +398,28 @@ function buildListing() {
       };
     }),
     wants: binder.wants.map(function (w) {
-      return { name: w.name, quantity: w.quantity, scryfall_id: w.scryfall_id || '' };
+      // foil is omitted when unknown (listings posted before wants had a
+      // finish), so the board shows no finish instead of guessing.
+      var entry = { name: w.name, quantity: w.quantity, scryfall_id: w.scryfall_id || '' };
+      if (w.foil !== undefined) entry.foil = !!w.foil;
+      return entry;
     })
   };
+}
+
+// The finish of a have or want, as a badge next to the card name. Entries
+// posted before wants had a finish carry no foil field and show nothing.
+function finishBadgeHTML(entry) {
+  if (entry.foil === true) return '<span class="foil-badge">FOIL</span>';
+  if (entry.foil === false) return '<span class="finish-badge">NON-FOIL</span>';
+  return '';
+}
+
+// Same, as plain text for the human-readable listing summary.
+function finishText(entry) {
+  if (entry.foil === true) return ' (foil)';
+  if (entry.foil === false) return ' (non-foil)';
+  return '';
 }
 
 // Human-readable summary + the machine-readable JSON block. The board
@@ -409,12 +432,12 @@ function buildIssueBody(listing) {
   listing.haves.forEach(function (h) {
     lines.push('- ' + h.quantity + 'x ' + h.name +
       (h.set ? ' [' + h.set + ' #' + h.collector_number + ']' : '') +
-      (h.foil ? ' (foil)' : ''));
+      finishText(h));
   });
   lines.push('');
   lines.push('Wants (' + listing.wants.length + '):');
   listing.wants.forEach(function (w) {
-    lines.push('- ' + w.quantity + 'x ' + w.name);
+    lines.push('- ' + w.quantity + 'x ' + w.name + finishText(w));
   });
   lines.push('');
   lines.push('```json');
@@ -583,17 +606,24 @@ function mergeListingsIntoBinder(listings) {
       }
     });
     l.wants.forEach(function (w) {
-      var exists = binder.wants.some(function (b) {
-        return normName(b.name) === normName(w.name);
-      });
-      if (!exists) {
-        binder.wants.push({
+      // A foil want and a non-foil want of the same card are different
+      // entries; an unknown finish (listings posted before wants had one)
+      // matches a non-foil binder want and fills its finish in.
+      var match = binder.wants.filter(function (b) {
+        return normName(b.name) === normName(w.name) && !!b.foil === !!w.foil;
+      })[0];
+      if (!match) {
+        var entry = {
           name: w.name,
           quantity: w.quantity || 1,
           scryfall_id: w.scryfall_id || '',
           image: entryImage(w, 'small')
-        });
+        };
+        if (w.foil !== undefined) entry.foil = !!w.foil;
+        binder.wants.push(entry);
         added++;
+      } else if (match.foil === undefined && w.foil !== undefined) {
+        match.foil = !!w.foil;
       }
     });
     merged.push(key);
@@ -647,7 +677,7 @@ function otherListings() {
 function haveItemHTML(h) {
   var img = entryImage(h, 'small');
   var imgTag = img ? '<img class="thumb" src="' + esc(img) + '" alt="">' : '';
-  var foil = h.foil ? '<span class="foil-badge">FOIL</span>' : '';
+  var foil = finishBadgeHTML(h);
   return '<div class="have-item">' + imgTag +
     '<div class="have-info"><div class="name">' + esc(h.name) + foil + '</div>' +
     '<div class="meta">' + esc(h.set_name || h.set || '') +
@@ -678,7 +708,7 @@ function wantItemHTML(w) {
     imgTag = '';
   }
   return '<div class="want-item">' + imgTag +
-    '<div class="want-info"><div class="name">' + esc(w.name) + '</div></div>' +
+    '<div class="want-info"><div class="name">' + esc(w.name) + finishBadgeHTML(w) + '</div></div>' +
     '<span class="qty">×' + w.quantity + '</span></div>';
 }
 
@@ -782,13 +812,13 @@ function potentialTradesHTML() {
     l.wants.forEach(function (w) {
       var mine = myHavesByName[normName(w.name)];
       if (mine) {
-        rows.push({ dir: 'have', card: mine, myQty: mine.quantity, theirQty: w.quantity, trader: l.trader });
+        rows.push({ dir: 'have', card: mine, myQty: mine.quantity, theirQty: w.quantity, trader: l.trader, theirWant: w });
       }
     });
     l.haves.forEach(function (h) {
       var want = myWantsByName[normName(h.name)];
       if (want) {
-        rows.push({ dir: 'want', card: h, myQty: want.quantity, theirQty: h.quantity, trader: l.trader });
+        rows.push({ dir: 'want', card: h, myQty: want.quantity, theirQty: h.quantity, trader: l.trader, myWant: want });
       }
     });
   });
@@ -799,13 +829,13 @@ function potentialTradesHTML() {
   return sourceNote + '<div class="match-list">' + rows.map(function (r) {
     var cardLabel = esc(r.card.name) +
       (r.card.set ? ' [' + esc(r.card.set) + (r.card.collector_number ? ' #' + esc(r.card.collector_number) : '') + ']' : '') +
-      (r.card.foil ? ' <span class="foil-badge">FOIL</span>' : '');
+      finishBadgeHTML(r.card);
     if (r.dir === 'have') {
       return '<div class="match-row"><span class="match-side">You have <strong>×' + r.myQty + '</strong> ' + cardLabel + '</span>' +
         '<span class="match-arrow">→</span>' +
-        '<span class="match-side"><span class="match-trader">' + esc(r.trader) + '</span> wants <strong>×' + r.theirQty + '</strong></span></div>';
+        '<span class="match-side"><span class="match-trader">' + esc(r.trader) + '</span> wants <strong>×' + r.theirQty + '</strong>' + finishBadgeHTML(r.theirWant) + '</span></div>';
     }
-    return '<div class="match-row"><span class="match-side">You want <strong>×' + r.myQty + '</strong> ' + esc(r.card.name) + '</span>' +
+    return '<div class="match-row"><span class="match-side">You want <strong>×' + r.myQty + '</strong> ' + esc(r.card.name) + finishBadgeHTML(r.myWant) + '</span>' +
       '<span class="match-arrow">→</span>' +
       '<span class="match-side"><span class="match-trader">' + esc(r.trader) + '</span> has <strong>×' + r.theirQty + '</strong> ' + cardLabel + '</span></div>';
   }).join('') + '</div>';
