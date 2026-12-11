@@ -259,11 +259,14 @@ function updateFinishOptions() {
       return oa - ob;
     });
     if (!finishes.length) finishes = ['nonfoil'];
+    // "Any" is only meaningful for a want: the trader will take the card
+    // in any finish. A have is one physical card with one finish.
+    finishes.push('any');
   } else {
     finishes = selectedPrinting.finishes || ['nonfoil'];
   }
   sel.innerHTML = finishes.map(function (f) {
-    var label = f === 'foil' ? 'Foil' : (f === 'etched' ? 'Etched' : 'Non-foil');
+    var label = f === 'any' ? 'Any finish' : (f === 'foil' ? 'Foil' : (f === 'etched' ? 'Etched' : 'Non-foil'));
     return '<option value="' + esc(f) + '">' + esc(label) + '</option>';
   }).join('');
   // Keep the previous choice when it is still offered.
@@ -301,25 +304,28 @@ function addToBinder() {
 
   if ($('entry-type').value === 'want') {
     var wantFinish = $('finish-select').value || 'nonfoil';
-    var wantIsFoil = wantFinish === 'foil';
+    // The stored finish is true (foil), false (non-foil), or 'any' (the
+    // trader will take the card in any finish).
+    var wantFoil = wantFinish === 'any' ? 'any' : wantFinish === 'foil';
     // Merge with an existing want for the same card and finish. A want
     // with no finish recorded (posted before wants had one) takes the
     // finish being added, so re-adding a card with a finish fills it in
-    // instead of duplicating the want.
+    // instead of duplicating the want. 'any' is its own finish: it does
+    // not merge with a foil or non-foil want.
     var existing = binder.wants.filter(function (w) {
       return normName(w.name) === normName(name) &&
-        (w.foil === undefined || !!w.foil === wantIsFoil);
+        (w.foil === undefined || w.foil === wantFoil);
     })[0];
     if (existing) {
       existing.quantity = Math.min(8, existing.quantity + qty);
       if (!existing.scryfall_id) existing.scryfall_id = selectedPrinting.id;
       if (!existing.image) existing.image = getImage(selectedPrinting, 'small');
-      existing.foil = wantIsFoil;
+      existing.foil = wantFoil;
     } else {
       binder.wants.push({
         name: name,
         quantity: qty,
-        foil: wantIsFoil,
+        foil: wantFoil,
         scryfall_id: selectedPrinting.id,
         image: getImage(selectedPrinting, 'small')
       });
@@ -439,9 +445,10 @@ function buildListing() {
     }),
     wants: binder.wants.map(function (w) {
       // foil is omitted when unknown (listings posted before wants had a
-      // finish), so the board shows no finish instead of guessing.
+      // finish), so the board shows no finish instead of guessing. When
+      // present it is true (foil), false (non-foil), or 'any'.
       var entry = { name: w.name, quantity: w.quantity, scryfall_id: w.scryfall_id || '' };
-      if (w.foil !== undefined) entry.foil = !!w.foil;
+      if (w.foil !== undefined) entry.foil = w.foil;
       return entry;
     })
   };
@@ -452,6 +459,7 @@ function buildListing() {
 function finishBadgeHTML(entry) {
   if (entry.foil === true) return '<span class="foil-badge">FOIL</span>';
   if (entry.foil === false) return '<span class="finish-badge">NON-FOIL</span>';
+  if (entry.foil === 'any') return '<span class="finish-badge">ANY FINISH</span>';
   return '';
 }
 
@@ -459,6 +467,7 @@ function finishBadgeHTML(entry) {
 function finishText(entry) {
   if (entry.foil === true) return ' (foil)';
   if (entry.foil === false) return ' (non-foil)';
+  if (entry.foil === 'any') return ' (any finish)';
   return '';
 }
 
@@ -651,7 +660,7 @@ function mergeListingsIntoBinder(listings) {
       // fills in the finish when the other side has one.
       var match = binder.wants.filter(function (b) {
         return normName(b.name) === normName(w.name) &&
-          (b.foil === undefined || w.foil === undefined || !!b.foil === !!w.foil);
+          (b.foil === undefined || w.foil === undefined || b.foil === w.foil);
       })[0];
       if (!match) {
         var entry = {
@@ -660,11 +669,11 @@ function mergeListingsIntoBinder(listings) {
           scryfall_id: w.scryfall_id || '',
           image: entryImage(w, 'small')
         };
-        if (w.foil !== undefined) entry.foil = !!w.foil;
+        if (w.foil !== undefined) entry.foil = w.foil;
         binder.wants.push(entry);
         added++;
       } else if (match.foil === undefined && w.foil !== undefined) {
-        match.foil = !!w.foil;
+        match.foil = w.foil;
       }
     });
     merged.push(key);
